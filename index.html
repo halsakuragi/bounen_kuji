@@ -1,0 +1,1775 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>忘年会 一番くじ抽選システム（本物折り畳みくじ券仕様）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800;900&family=Noto+Sans+JP:wght@500;700;900&display=swap" rel="stylesheet">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    body {
+      font-family: 'Noto Sans JP', 'M PLUS Rounded 1c', sans-serif;
+      background-color: #f3efe6;
+      background-image:
+        radial-gradient(rgba(166, 131, 88, 0.14) 1.5px, transparent 1.5px),
+        radial-gradient(rgba(166, 131, 88, 0.1) 1.5px, #f3efe6 1.5px);
+      background-size: 32px 32px;
+      background-position: 0 0, 16px 16px;
+    }
+
+    /* クラフト紙テクスチャ */
+    .kraft-paper {
+      background-color: #a47e52;
+      background-image:
+        repeating-linear-gradient(
+          0deg,
+          rgba(255, 255, 255, 0.03) 0px,
+          rgba(255, 255, 255, 0.03) 1px,
+          transparent 1px,
+          transparent 3px
+        ),
+        repeating-linear-gradient(
+          90deg,
+          rgba(60, 38, 14, 0.04) 0px,
+          rgba(60, 38, 14, 0.04) 2px,
+          transparent 2px,
+          transparent 5px
+        ),
+        radial-gradient(circle at 30% 20%, rgba(255, 236, 209, 0.18), rgba(92, 62, 28, 0.18));
+    }
+
+    /* 縦書きテキスト */
+    .vertical-jp {
+      writing-mode: vertical-rl;
+      text-orientation: upright;
+      letter-spacing: 0.08em;
+    }
+
+    /* くじ券の立体シャドウ */
+    .kuji-card-shadow {
+      box-shadow:
+        0 20px 40px -12px rgba(45, 28, 10, 0.45),
+        0 4px 12px rgba(45, 28, 10, 0.25);
+    }
+
+    /* 内側右面の偽造防止風パターン */
+    .security-pattern {
+      background-color: #eef2f5;
+      background-image:
+        radial-gradient(rgba(0, 117, 194, 0.07) 1px, transparent 1px),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.7) 25%, transparent 25%),
+        linear-gradient(225deg, rgba(255, 255, 255, 0.7) 25%, transparent 25%);
+      background-size: 12px 12px, 24px 24px, 24px 24px;
+    }
+
+    /* 等級文字の縁取り */
+    .rank-stroke {
+      text-shadow:
+        -1.5px -1.5px 0 #1e293b,
+         1.5px -1.5px 0 #1e293b,
+        -1.5px  1.5px 0 #1e293b,
+         1.5px  1.5px 0 #1e293b,
+         0px    3px   0 #1e293b;
+    }
+
+    @keyframes popScale {
+      0% { transform: scale(0.75); opacity: 0; }
+      75% { transform: scale(1.04); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .animate-pop-scale {
+      animation: popScale 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes nudgeRight {
+      0%, 100% { transform: translateX(0px); }
+      50% { transform: translateX(4px); }
+    }
+    .animate-nudge-right {
+      animation: nudgeRight 1.3s ease-in-out infinite;
+    }
+
+    /* 管理モーダル内スクロール許可 */
+    .scrollable-panel {
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden text-slate-900 flex flex-col">
+
+  <!-- 紙吹雪用フルスクリーンCanvas -->
+  <canvas id="confetti-canvas" class="fixed inset-0 pointer-events-none z-50"></canvas>
+
+  <!-- トースト通知エリア -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[70] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- 確認ダイアログモーダル -->
+  <div id="confirm-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[80] hidden items-center justify-center p-4">
+    <div class="bg-white border-4 border-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl animate-pop-scale">
+      <div class="flex items-center gap-3 mb-3">
+        <span id="confirm-icon" class="text-3xl">⚠️</span>
+        <h3 id="confirm-title" class="text-xl font-black text-slate-900">確認</h3>
+      </div>
+      <p id="confirm-message" class="text-slate-600 font-bold mb-6 leading-relaxed text-sm sm:text-base"></p>
+      <div class="flex justify-end gap-3">
+        <button type="button" id="confirm-cancel-btn" class="px-5 py-2.5 rounded-2xl font-bold bg-slate-200 hover:bg-slate-300 text-slate-800 border-2 border-slate-900 transition active:scale-95">
+          キャンセル
+        </button>
+        <button type="button" id="confirm-ok-btn" class="px-5 py-2.5 rounded-2xl font-bold bg-red-600 hover:bg-red-700 text-white border-2 border-slate-900 shadow-[0_3px_0_#1e293b] transition active:translate-y-0.5">
+          実行する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       MAIN STAGE: めくり専用フルスクリーン画面（初期表示）
+  =========================================== -->
+  <main id="stage-screen" class="relative flex-1 w-full h-full flex flex-col items-center justify-center p-3 sm:p-6 select-none overflow-hidden">
+
+    <!-- 1. くじめくりステージ -->
+    <div id="active-kuji-stage" class="w-full max-w-4xl flex flex-col items-center justify-center">
+
+      <!-- チケットステージコンテナ（めくる前は横長1枚サイズ、めくると見開き2枚サイズへ自然に展開） -->
+      <div id="ticket-outer-wrapper" class="w-full flex items-center justify-center transition-all duration-300">
+        <div id="ticket-stage"
+             style="touch-action: none;"
+             class="relative w-full max-w-[360px] sm:max-w-[540px] md:max-w-[640px] aspect-[1.58/1] select-none transition-all duration-300">
+
+          <!-- ==========================================
+               【内側】めくった後に現れる見開き2面レイアウト
+               初期状態: visibility: hidden; opacity: 0; z-index: 10;
+          =========================================== -->
+          <div id="ticket-interior"
+               style="z-index: 10; visibility: hidden; opacity: 0;"
+               class="absolute inset-0 kraft-paper rounded-md sm:rounded-lg kuji-card-shadow grid grid-cols-2 overflow-hidden border border-[#7c5b34]">
+
+            <!-- 中央の折り目シャドウ -->
+            <div class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-5 bg-gradient-to-r from-black/5 via-black/25 to-black/5 z-20"></div>
+
+            <!-- 左内面：お客様お持ち帰り用（半券） -->
+            <div class="relative p-2 sm:p-3.5 md:p-4 flex items-center justify-center">
+              <div class="w-full h-full bg-white rounded-lg sm:rounded-xl p-2 sm:p-3 flex flex-col justify-between shadow-inner border border-amber-900/20 transform -rotate-[1.2deg]">
+
+                <!-- 上段：マゼンタバッジ＆ミニイラスト -->
+                <div class="flex items-start justify-between gap-1">
+                  <div>
+                    <div class="inline-block bg-[#b81d65] text-white font-black text-[9px] sm:text-xs md:text-sm px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full leading-tight shadow-sm">
+                      お客様<br>お持ち帰り用
+                    </div>
+                    <div class="mt-1 inline-block bg-pink-100 text-[#b81d65] font-black text-[8px] sm:text-[10px] px-1.5 py-0.5 rounded">
+                      忘年会限定！
+                    </div>
+                  </div>
+
+                  <!-- リアル風ミニQRコード SVG -->
+                  <div class="flex flex-col items-center shrink-0">
+                    <svg class="w-9 h-9 sm:w-12 sm:h-12 md:w-14 md:h-14 text-slate-900 border border-slate-300 p-0.5 bg-white" viewBox="0 0 36 36" fill="currentColor">
+                      <rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"/>
+                      <rect x="5" y="5" width="4" height="4"/>
+                      <rect x="24" y="2" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"/>
+                      <rect x="27" y="5" width="4" height="4"/>
+                      <rect x="2" y="24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"/>
+                      <rect x="5" y="27" width="4" height="4"/>
+                      <rect x="15" y="3" width="3" height="3"/><rect x="19" y="6" width="3" height="3"/>
+                      <rect x="14" y="10" width="4" height="3"/><rect x="3" y="15" width="4" height="3"/>
+                      <rect x="9" y="16" width="3" height="4"/><rect x="15" y="15" width="6" height="6"/>
+                      <rect x="24" y="15" width="4" height="3"/><rect x="30" y="16" width="4" height="4"/>
+                      <rect x="15" y="24" width="3" height="4"/><rect x="20" y="23" width="4" height="3"/>
+                      <rect x="26" y="24" width="3" height="3"/><rect x="31" y="26" width="3" height="5"/>
+                      <rect x="16" y="30" width="5" height="4"/><rect x="23" y="31" width="5" height="3"/>
+                    </svg>
+                    <span class="text-[6px] sm:text-[8px] font-bold text-slate-500 mt-0.5 tracking-tighter">BONENKAI-KUJI</span>
+                  </div>
+                </div>
+
+                <!-- 中段：ピンク帯バナー -->
+                <div class="bg-[#d62472] text-white font-black text-[8px] sm:text-[10px] md:text-xs px-2 py-0.5 sm:py-1 rounded text-center leading-tight my-0.5">
+                  会場の司会者へ右側の半券をご提示ください！
+                </div>
+
+                <!-- キャンペーンナンバー風シリアル枠 -->
+                <div class="border border-slate-500 rounded overflow-hidden">
+                  <div class="bg-slate-600 text-white text-[7px] sm:text-[9px] font-bold px-1.5 py-0.5 text-center">
+                    忘年会抽選シリアルナンバー
+                  </div>
+                  <div class="flex items-center bg-white">
+                    <div class="bg-slate-500 text-white text-[7px] sm:text-[8px] font-black px-1.5 py-1 leading-tight shrink-0">
+                      抽選<br>番号
+                    </div>
+                    <div id="inner-serial-code" class="flex-1 text-center font-mono font-black text-[10px] sm:text-xs md:text-sm tracking-widest text-slate-900 px-1">
+                      BNK26-0001
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 下段：注意事項風テキスト -->
+                <div class="text-[6px] sm:text-[7.5px] leading-tight text-[#b81d65] font-bold">
+                  ※このくじ券は忘年会イベント専用の抽選券です。<br>
+                  ※景品との引き換えは本日会場内でのみ有効となります。
+                </div>
+              </div>
+            </div>
+
+            <!-- 右内面：景品ひきとり用（当選結果表示パネル） -->
+            <div class="relative p-2 sm:p-3.5 md:p-4 flex items-center justify-center">
+              <div class="w-full h-full rounded-lg sm:rounded-xl overflow-hidden flex flex-col justify-between border border-slate-400/70 shadow-md bg-white">
+
+                <!-- 本物一番くじ風の鮮やかなブルーヘッダー -->
+                <div class="bg-[#0075c2] text-white text-center pt-1.5 sm:pt-2 pb-1 px-2">
+                  <div class="font-black text-xs sm:text-base md:text-lg tracking-wider leading-none">
+                    景品ひきとり用
+                  </div>
+                </div>
+                <div class="bg-white border-b border-[#0075c2]/30 text-[#0075c2] text-center py-0.5 px-1 font-black text-[7px] sm:text-[9px] md:text-[10px] leading-tight">
+                  表面の店舗固有IDを確認の上、景品をお渡し下さい。
+                </div>
+
+                <!-- 中央：等級＆景品名リビールエリア -->
+                <div class="security-pattern flex-1 px-2 sm:px-3 py-1.5 sm:py-2 flex flex-col items-center justify-center text-center relative overflow-hidden">
+
+                  <!-- 等級表示 -->
+                  <div id="reveal-rank-pill" class="px-3 sm:px-5 py-0.5 sm:py-1 rounded-xl border-2 border-slate-900 shadow-sm mb-1 sm:mb-1.5">
+                    <span id="reveal-rank-text" class="text-xl sm:text-3xl md:text-4xl font-black text-white rank-stroke tracking-wider">
+                      A賞
+                    </span>
+                  </div>
+
+                  <!-- 景品名表示 -->
+                  <div id="reveal-prize-name" class="font-black text-[11px] sm:text-sm md:text-base text-slate-900 leading-snug line-clamp-2 px-1">
+                    豪華景品名
+                  </div>
+
+                  <!-- ラストワン賞同時獲得バッジ -->
+                  <div id="reveal-last-one-badge" class="hidden mt-1 bg-purple-700 text-yellow-300 text-[8px] sm:text-[10px] font-black px-2 py-0.5 rounded-full border border-slate-900 animate-bounce">
+                    👑 ラストワン賞もGET！
+                  </div>
+                </div>
+
+                <!-- 本物一番くじ風の鮮やかなブルーフッター -->
+                <div class="bg-[#0075c2] text-white text-center py-1 sm:py-1.5 px-2 font-black text-[8px] sm:text-xs tracking-wide">
+                  ※忘年会会場のみ有効
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==========================================
+               【外側】めくり剥がされるクラフト紙カバー
+               z-index: 30 / 完全不透明
+          =========================================== -->
+          <div id="ticket-cover"
+               style="z-index: 30; opacity: 1; touch-action: none; transform-origin: right center;"
+               class="absolute inset-0 kraft-paper rounded-md sm:rounded-lg kuji-card-shadow flex overflow-hidden cursor-grab active:cursor-grabbing border border-[#7c5b34]">
+
+            <!-- 左側：めくりタブ領域（約24%） -->
+            <div class="relative w-[24%] h-full flex items-center justify-center shrink-0">
+              <!-- 白い縦長タブ（ここからゆっくりめくる） -->
+              <div class="bg-white rounded-lg sm:rounded-xl py-2.5 sm:py-4 px-1.5 sm:px-2.5 shadow-sm flex items-center justify-center border border-amber-950/15">
+                <span class="vertical-jp font-black text-slate-900 text-[11px] sm:text-base md:text-lg leading-none">
+                  ここからゆっくりめくる
+                </span>
+              </div>
+
+              <!-- 右側との境界切り取り線＆三角切り欠き＆矢印 -->
+              <div class="absolute inset-y-0 right-0 w-4 flex flex-col items-center justify-between pointer-events-none">
+                <!-- 上部切り込み線 -->
+                <div class="w-0.5 h-[28%] bg-[#4a3216]/70 transform -rotate-12 origin-top"></div>
+
+                <!-- 中央の矢印バッジ -->
+                <div class="relative flex items-center justify-center my-auto animate-nudge-right">
+                  <div class="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#b59163] border-2 border-[#4a3216] flex items-center justify-center shadow">
+                    <span class="text-slate-900 font-black text-xs sm:text-base leading-none">➡</span>
+                  </div>
+                </div>
+
+                <!-- 下部切り込み線 -->
+                <div class="w-0.5 h-[28%] bg-[#4a3216]/70 transform rotate-12 origin-bottom"></div>
+              </div>
+            </div>
+
+            <!-- 右側：メインパッケージ表記＆バーコード領域（約76%） -->
+            <div class="relative flex-1 h-full p-2.5 sm:p-4 md:p-5 flex flex-col justify-between">
+
+              <!-- ミシン目風ダイカット枠線（本物くじ券の切り取りガイド） -->
+              <div class="pointer-events-none absolute inset-2 sm:inset-3 border border-dashed border-[#4a3216]/55 rounded-sm"></div>
+
+              <!-- 上段：店舗固有ID枠 ＋ 一番くじロゴ表記 -->
+              <div class="relative z-10 grid grid-cols-12 gap-2 items-center pt-0.5 sm:pt-1">
+                <!-- 左：白い店舗固有IDボックス -->
+                <div class="col-span-5 bg-white/95 rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 text-center shadow-[0_0_12px_rgba(255,255,255,0.85)]">
+                  <div class="text-[8px] sm:text-[10px] md:text-xs font-black text-slate-800 leading-tight">
+                    当店の店舗固有IDは
+                  </div>
+                  <div id="cover-store-id" class="text-base sm:text-2xl md:text-3xl font-black text-slate-950 tracking-wider my-0.5 leading-none">
+                    BNK26
+                  </div>
+                  <div class="text-[8px] sm:text-[10px] md:text-xs font-black text-slate-800 leading-tight">
+                    です。
+                  </div>
+                </div>
+
+                <!-- 右：一番くじタイトル＆価格表記 -->
+                <div class="col-span-7 text-center text-white pl-1">
+                  <div id="cover-subtitle" class="text-[10px] sm:text-sm md:text-base font-black tracking-wide drop-shadow-sm truncate">
+                    忘年会専用の
+                  </div>
+                  <div class="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight leading-none my-0.5 drop-shadow">
+                    一番くじ
+                  </div>
+                  <div class="text-[8px] sm:text-[11px] font-bold opacity-95 mt-1">
+                    メーカー希望小売価格
+                  </div>
+                  <div class="text-xs sm:text-base md:text-lg font-black leading-tight">
+                    1回 <span class="text-sm sm:text-xl md:text-2xl">000</span>円
+                  </div>
+                </div>
+              </div>
+
+              <!-- 中段：注意事項＆チケット番号 -->
+              <div class="relative z-10 text-center my-auto py-0.5">
+                <div class="text-[7px] sm:text-[10px] font-bold text-white/95 leading-tight">
+                  ※くじ券はその場で開封し、景品と交換してください。
+                </div>
+                <div class="mt-0.5 flex items-center justify-center gap-1.5 text-[7px] sm:text-[9px] font-black text-white/90 tracking-wider">
+                  <span>©BONENKAI SPIRITS</span>
+                  <span class="border border-white/80 px-1 py-0 leading-tight">NOT FOR SALE</span>
+                  <span>No.<span id="cover-ticket-num-badge">01</span></span>
+                </div>
+              </div>
+
+              <!-- 下段：白いバーコードボックス -->
+              <div class="relative z-10 bg-white rounded-sm px-2.5 sm:px-4 py-1 sm:py-1.5 mx-auto w-[92%] shadow-sm">
+                <!-- CSSバーコードストライプ -->
+                <div class="h-5 sm:h-8 md:h-9 w-full flex items-stretch justify-between gap-[1px] sm:gap-[1.5px] overflow-hidden" aria-hidden="true">
+                  <span class="w-[2px] bg-slate-950"></span><span class="w-[1px] bg-slate-950"></span>
+                  <span class="w-[4px] bg-slate-950"></span><span class="w-[1px] bg-slate-950"></span>
+                  <span class="w-[2px] bg-slate-950"></span><span class="w-[3px] bg-slate-950"></span>
+                  <span class="w-[1px] bg-slate-950"></span><span class="w-[4px] bg-slate-950"></span>
+                  <span class="w-[2px] bg-slate-950"></span><span class="w-[1px] bg-slate-950"></span>
+                  <span class="w-[3px] bg-slate-950"></span><span class="w-[2px] bg-slate-950"></span>
+                  <span class="w-[4px] bg-slate-950"></span><span class="w-[1px] bg-slate-950"></span>
+                  <span class="w-[2px] bg-slate-950"></span><span class="w-[3px] bg-slate-950"></span>
+                  <span class="w-[1px] bg-slate-950"></span><span class="w-[2px] bg-slate-950"></span>
+                  <span class="w-[4px] bg-slate-950"></span><span class="w-[2px] bg-slate-950"></span>
+                  <span class="w-[1px] bg-slate-950"></span><span class="w-[3px] bg-slate-950"></span>
+                  <span class="w-[2px] bg-slate-950"></span><span class="w-[4px] bg-slate-950"></span>
+                  <span class="w-[1px] bg-slate-950"></span><span class="w-[2px] bg-slate-950"></span>
+                </div>
+                <div id="cover-barcode-digits" class="text-center font-mono font-black text-[10px] sm:text-sm md:text-base tracking-[0.22em] text-slate-950 leading-none mt-0.5">
+                  2026120001
+                </div>
+              </div>
+
+              <!-- めくれ折り返し紙の裏面エフェクト（左から右へめくれる際に表示） -->
+              <div id="peel-fold-shadow"
+                   class="pointer-events-none absolute inset-y-0 left-0 w-0 bg-gradient-to-r from-[#8b6941] via-[#c7a376] to-[#f8f3eb] shadow-[6px_0_16px_rgba(0,0,0,0.35)] z-30"></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- 下部アクションガイド＆操作ボタン -->
+      <div class="mt-4 sm:mt-6 w-full max-w-[360px] sm:max-w-[460px] flex flex-col items-center gap-2">
+        <!-- めくり進行ゲージ（めくり中のみ控えめに表示） -->
+        <div id="peel-hint-bar" class="w-full flex items-center justify-between text-xs font-black text-amber-950/80 px-1">
+          <span>👉 左から右へスワイプ（またはタップ）してめくる</span>
+          <span id="peel-percent-text">0%</span>
+        </div>
+
+        <button type="button" id="step-peel-btn"
+          class="w-full py-3.5 sm:py-4 px-6 rounded-2xl bg-[#a47e52] hover:bg-[#936f45] active:bg-[#84623b] text-white font-black text-base sm:text-lg border-4 border-slate-900 shadow-[0_5px_0_#1e293b] active:translate-y-1 transition flex items-center justify-center gap-2">
+          <span>めくる（ペリッと開封）</span> <span>➡</span>
+        </button>
+
+        <button type="button" id="next-ticket-btn"
+          class="hidden w-full py-3.5 sm:py-4 px-6 rounded-2xl bg-[#0075c2] hover:bg-[#0062a3] text-white font-black text-base sm:text-lg border-4 border-slate-900 shadow-[0_5px_0_#1e293b] active:translate-y-1 transition flex items-center justify-center gap-2 animate-pop-scale">
+          <span>次の人のくじをセットする</span> <span>➔</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 2. 完売時のステージ表示 -->
+    <div id="stage-sold-out" class="hidden w-full max-w-md bg-white border-4 border-slate-900 rounded-[2rem] p-8 text-center shadow-[0_8px_0_#1e293b] animate-pop-scale">
+      <div class="text-6xl mb-4">🎊</div>
+      <h2 class="text-2xl sm:text-3xl font-black text-slate-900 mb-2">すべてのくじが終了しました！</h2>
+      <p class="text-sm font-bold text-slate-600 mb-6 leading-relaxed">
+        忘年会一番くじの景品がすべて出揃いました！<br>右下の管理メニューから当選履歴の確認やリセットができます。
+      </p>
+      <button type="button" id="sold-out-history-btn" class="w-full py-3.5 px-6 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-900 font-black text-base border-2 border-slate-900 shadow-[0_4px_0_#1e293b] transition">
+        📜 当選履歴を確認する
+      </button>
+    </div>
+
+    <!-- ==========================================
+         画面右下の控えめな運営用コントロール（2ボタンのみ）
+    =========================================== -->
+    <div class="fixed bottom-3 right-3 z-30 flex items-center gap-2 opacity-40 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+      <button type="button" id="sound-toggle-btn" title="効果音 ON/OFF"
+        class="w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-900 text-white flex items-center justify-center text-base shadow-lg backdrop-blur-sm transition">
+        🔊
+      </button>
+      <button type="button" id="open-admin-btn" title="運営メニュー（在庫・履歴・設定）"
+        class="w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-900 text-white flex items-center justify-center text-base shadow-lg backdrop-blur-sm transition">
+        ⚙️
+      </button>
+    </div>
+  </main>
+
+  <!-- ==========================================
+       ADMIN MODAL: 隠し運営・管理画面（歯車アイコンから開く）
+  =========================================== -->
+  <div id="admin-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-40 hidden flex-col p-3 sm:p-6">
+    <div class="max-w-5xl w-full mx-auto bg-amber-50 border-4 border-slate-900 rounded-3xl shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh]">
+
+      <!-- 管理モーダルヘッダー -->
+      <div class="bg-slate-900 text-white px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">⚙️</span>
+          <h2 class="font-black text-base sm:text-lg">運営・管理メニュー</h2>
+          <span class="text-xs font-bold text-amber-300 bg-white/10 px-2.5 py-0.5 rounded-full">
+            残り <span id="admin-remaining-count">0</span> / <span id="admin-total-count">0</span> 枚
+          </span>
+        </div>
+
+        <button type="button" id="close-admin-btn" class="px-4 py-1.5 rounded-xl bg-yellow-300 hover:bg-yellow-400 text-slate-900 font-black text-xs sm:text-sm border-2 border-slate-900 transition">
+          ✕ ステージ画面に戻る
+        </button>
+      </div>
+
+      <!-- 管理タブバー -->
+      <div class="bg-white border-b-2 border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" data-admin-tab="box" id="admin-tab-box"
+            class="admin-tab-btn px-3.5 py-2 rounded-xl font-black text-xs sm:text-sm border-2 border-slate-900 transition">
+            📦 在庫・くじBOX状況
+          </button>
+          <button type="button" data-admin-tab="history" id="admin-tab-history"
+            class="admin-tab-btn px-3.5 py-2 rounded-xl font-black text-xs sm:text-sm border-2 border-slate-900 transition flex items-center gap-1.5">
+            <span>📜 当選履歴</span>
+            <span id="history-badge" class="bg-slate-900 text-yellow-300 text-xs px-1.5 py-0.5 rounded-full">0</span>
+          </button>
+          <button type="button" data-admin-tab="settings" id="admin-tab-settings"
+            class="admin-tab-btn px-3.5 py-2 rounded-xl font-black text-xs sm:text-sm border-2 border-slate-900 transition">
+            🛠️ 景品・くじ券設定
+          </button>
+        </div>
+
+        <!-- 挑戦者名メモ（司会者手元用） -->
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs font-black text-slate-600">🎤 次の挑戦者メモ:</span>
+          <input type="text" id="challenger-name" placeholder="任意入力（例: 佐藤さん）"
+            class="w-40 sm:w-48 px-2.5 py-1.5 rounded-xl border-2 border-slate-900 font-bold text-xs bg-amber-50 select-text" />
+        </div>
+      </div>
+
+      <!-- 管理モーダルコンテンツ本体 -->
+      <div class="p-4 sm:p-6 overflow-y-auto flex-1 space-y-6 scrollable-panel">
+
+        <!-- TAB 1: くじBOX・在庫一覧 -->
+        <div id="admin-view-box" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- 左：景品別残り本数 -->
+          <div class="lg:col-span-5 bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between border-b-2 border-slate-100 pb-2">
+              <h3 class="font-black text-sm text-slate-900">🎁 景品ラインナップ & 残り本数</h3>
+              <span id="admin-last-one-badge" class="text-[11px] font-black text-purple-700 bg-purple-100 px-2 py-0.5 rounded-lg"></span>
+            </div>
+            <div id="prize-board-list" class="space-y-2 max-h-[380px] overflow-y-auto scrollable-panel"></div>
+          </div>
+
+          <!-- 右：番号指定でくじをセット -->
+          <div class="lg:col-span-7 bg-white border-2 border-slate-900 rounded-2xl p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 class="font-black text-sm text-slate-900">📦 くじBOX一覧（番号指定でステージにセット）</h3>
+                <p class="text-[11px] font-bold text-slate-500">番号をタップすると、そのくじ券をステージにセットします</p>
+              </div>
+              <button type="button" id="shuffle-set-btn" class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs border-2 border-slate-900">
+                🎲 シャッフルして1枚セット
+              </button>
+            </div>
+            <div id="ticket-box-grid" class="grid grid-cols-5 sm:grid-cols-6 md:grid-cols-8 gap-2"></div>
+          </div>
+        </div>
+
+        <!-- TAB 2: 当選履歴 -->
+        <div id="admin-view-history" class="hidden bg-white border-2 border-slate-900 rounded-2xl p-4 sm:p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h3 class="font-black text-base text-slate-900">📜 これまでの当選履歴ログ</h3>
+            <div class="flex gap-2">
+              <button type="button" id="copy-history-btn" class="px-3.5 py-1.5 rounded-xl bg-amber-300 hover:bg-amber-400 text-slate-900 font-black text-xs border-2 border-slate-900">
+                📋 テキストコピー
+              </button>
+              <button type="button" id="download-csv-btn" class="px-3.5 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-500 text-slate-900 font-black text-xs border-2 border-slate-900">
+                📥 CSVダウンロード
+              </button>
+            </div>
+          </div>
+          <div id="history-empty" class="text-center py-10 text-slate-400 font-bold text-sm">
+            まだくじが確定されていません。
+          </div>
+          <div id="history-table-wrapper" class="hidden overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b-2 border-slate-900 text-xs font-black text-slate-700 bg-amber-50">
+                  <th class="py-2.5 px-2.5">順番</th>
+                  <th class="py-2.5 px-2.5">くじ番号</th>
+                  <th class="py-2.5 px-2.5">挑戦者</th>
+                  <th class="py-2.5 px-2.5">等級</th>
+                  <th class="py-2.5 px-2.5">獲得景品</th>
+                  <th class="py-2.5 px-2.5">時刻</th>
+                </tr>
+              </thead>
+              <tbody id="history-tbody" class="divide-y divide-slate-200 text-xs sm:text-sm font-bold"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 3: 運営・景品設定 -->
+        <div id="admin-view-settings" class="hidden bg-white border-2 border-slate-900 rounded-2xl p-4 sm:p-5 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b-2 border-slate-100 pb-3">
+            <h3 class="font-black text-base text-slate-900">🛠️ 景品ラインナップ・くじ券表記カスタマイズ</h3>
+            <div class="flex gap-2">
+              <button type="button" id="export-json-btn" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs border-2 border-slate-900">
+                📤 JSON保存
+              </button>
+              <label class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs border-2 border-slate-900 cursor-pointer">
+                📥 JSON読込
+                <input type="file" id="import-json-input" accept=".json" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200">
+            <div>
+              <label class="block text-xs font-black text-slate-700 mb-1">🏷️ くじ券サブタイトル（一番くじの上）</label>
+              <input type="text" id="setting-event-title" placeholder="忘年会専用の" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 font-bold text-sm bg-white select-text" />
+            </div>
+            <div>
+              <label class="block text-xs font-black text-slate-700 mb-1">🏢 店舗固有ID（例: BNK26 / IBKJ）</label>
+              <input type="text" id="setting-store-id" maxlength="8" placeholder="BNK26" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 font-black text-sm bg-white uppercase select-text" />
+            </div>
+            <div>
+              <label class="block text-xs font-black text-purple-900 mb-1">👑 ラストワン賞（空欄で無効）</label>
+              <input type="text" id="setting-last-one" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 font-bold text-sm bg-white select-text" />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between">
+            <span class="font-black text-sm text-slate-900">
+              合計くじ枚数: <span id="settings-total-tickets" class="text-red-600 text-lg">0</span> 枚
+            </span>
+            <button type="button" id="add-prize-btn" class="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs border-2 border-slate-900">
+              ＋ 等級を追加
+            </button>
+          </div>
+
+          <div id="settings-prize-list" class="space-y-2.5"></div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t-2 border-slate-100">
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="reset-progress-btn" class="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-black text-xs border-2 border-slate-900">
+                🔄 在庫と履歴をリセット
+              </button>
+              <button type="button" id="restore-default-btn" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border-2 border-slate-900">
+                🏭 初期サンプルに戻す
+              </button>
+            </div>
+            <button type="button" id="save-settings-btn" class="px-6 py-3 rounded-2xl bg-gradient-to-r from-red-600 to-amber-500 hover:from-red-700 hover:to-amber-600 text-white font-black text-sm border-2 border-slate-900 shadow-[0_3px_0_#1e293b]">
+              💾 設定を保存してくじを再生成
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       JavaScript ロジック
+  =========================================== -->
+  <script>
+    // ==========================================
+    // 1. データ構造と初期サンプルデータ
+    // ==========================================
+    const STORAGE_KEY = 'bonenkai_ichiban_kuji_kraft_v1';
+
+    const COLOR_PRESETS = [
+      { label: 'ゴールド（特賞・上位）', hex: '#eab308' },
+      { label: 'クリムゾンレッド（A賞）', hex: '#dc2626' },
+      { label: 'ロイヤルブルー（B賞）', hex: '#0075c2' },
+      { label: 'エメラルド（C賞）', hex: '#059669' },
+      { label: 'パープル（D賞）', hex: '#7c3aed' },
+      { label: 'オレンジ（E賞）', hex: '#ea580c' },
+      { label: 'スレート（参加賞）', hex: '#475569' }
+    ];
+
+    const DEFAULT_STATE = {
+      eventTitle: '忘年会専用の',
+      storeId: 'BNK26',
+      lastOnePrize: '社長賞！高級黒毛和牛すき焼きセット',
+      soundEnabled: true,
+      prizes: [
+        { id: 'p1', rank: '特賞', name: '最新ワイヤレスノイズキャンセリングヘッドホン', count: 1, color: '#eab308', isTop: true },
+        { id: 'p2', rank: 'A賞', name: '全国共通 厳選グルメカタログギフト（1万円分）', count: 2, color: '#dc2626', isTop: true },
+        { id: 'p3', rank: 'B賞', name: '有名コーヒーチェーン ドリンクチケット 3,000円分', count: 3, color: '#0075c2', isTop: false },
+        { id: 'p4', rank: 'C賞', name: '贅沢入浴剤＆リラックスグッズ詰め合わせ', count: 5, color: '#059669', isTop: false },
+        { id: 'p5', rank: 'D賞', name: '選べるコンビニスイーツ＆おつまみギフト券', count: 9, color: '#475569', isTop: false }
+      ],
+      tickets: [],
+      history: []
+    };
+
+    let appState = null;
+    let activeTicketNumber = null;
+    let peelProgress = 0; // 0 〜 100
+    let isTicketRevealed = false;
+    let isAutoPeeling = false;
+    let autoPeelRafId = null;
+    let lastSoundStep = 0;
+    let draftPrizes = [];
+
+    // ドラッグ・タッチ追跡用ステート
+    let isPointerDown = false;
+    let startX = 0;
+    let startY = 0;
+    let startProgress = 0;
+    let hasMovedSignificant = false;
+
+    // ==========================================
+    // 2. Web Audio API 効果音ジェネレーター
+    // ==========================================
+    let audioCtx = null;
+
+    function initAudio() {
+      try {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) audioCtx = new AudioContextClass();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      } catch (e) {}
+    }
+
+    // 紙が「ペリペリッ」と破れる合成ノイズ音
+    function playRipSound(intensity = 1) {
+      if (!appState || !appState.soundEnabled) return;
+      try {
+        initAudio();
+        if (!audioCtx) return;
+
+        const duration = 0.08 + intensity * 0.06;
+        const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.55));
+        }
+
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1600 + Math.random() * 850, audioCtx.currentTime);
+        filter.Q.value = 1.8;
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.38, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+        noise.start();
+      } catch (e) {}
+    }
+
+    // 結果発表ファンファーレ
+    function playFanfareSound(isGrandPrize = false) {
+      if (!appState || !appState.soundEnabled) return;
+      try {
+        initAudio();
+        if (!audioCtx) return;
+
+        const now = audioCtx.currentTime;
+        const notes = isGrandPrize
+          ? [523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98]
+          : [523.25, 659.25, 783.99, 1046.50];
+
+        notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = isGrandPrize ? 'triangle' : 'sine';
+
+          const startTime = now + idx * 0.085;
+          const dur = idx === notes.length - 1 ? 0.75 : 0.18;
+
+          osc.frequency.setValueAtTime(freq, startTime);
+          gain.gain.setValueAtTime(0.001, startTime);
+          gain.gain.linearRampToValueAtTime(0.28, startTime + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(startTime);
+          osc.stop(startTime + dur + 0.05);
+        });
+
+        if (isGrandPrize) {
+          const chordStart = now + notes.length * 0.085;
+          [523.25, 659.25, 783.99, 1046.50].forEach(freq => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, chordStart);
+            gain.gain.setValueAtTime(0.001, chordStart);
+            gain.gain.linearRampToValueAtTime(0.14, chordStart + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, chordStart + 0.9);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(chordStart);
+            osc.stop(chordStart + 0.95);
+          });
+        }
+      } catch (e) {}
+    }
+
+    function playPopSound() {
+      if (!appState || !appState.soundEnabled) return;
+      try {
+        initAudio();
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(620, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(920, audioCtx.currentTime + 0.06);
+        gain.gain.setValueAtTime(0.16, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.06);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.07);
+      } catch (e) {}
+    }
+
+    // ==========================================
+    // 3. 状態管理・永続化・くじBOXシャッフル生成
+    // ==========================================
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.prizes) && Array.isArray(parsed.tickets)) {
+            appState = parsed;
+            return;
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load state:', e);
+      }
+      appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      rebuildTicketPool();
+      saveState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        showToast('ブラウザの保存容量が上限に達しました', 'error');
+      }
+    }
+
+    function rebuildTicketPool() {
+      const pool = [];
+      appState.prizes.forEach(prize => {
+        const cnt = Math.max(0, parseInt(prize.count, 10) || 0);
+        for (let i = 0; i < cnt; i++) {
+          pool.push(prize.id);
+        }
+      });
+
+      // Fisher-Yates シャッフル
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+
+      appState.tickets = pool.map((prizeId, index) => ({
+        number: index + 1,
+        prizeId: prizeId,
+        drawn: false,
+        drawnBy: '',
+        drawnAt: ''
+      }));
+      appState.history = [];
+    }
+
+    // ==========================================
+    // 4. ステージ（本物折り畳みくじ券）のセット＆更新
+    // ==========================================
+    function mountTicketOnStage(ticketNumber = null) {
+      if (autoPeelRafId) {
+        cancelAnimationFrame(autoPeelRafId);
+        autoPeelRafId = null;
+      }
+      isAutoPeeling = false;
+      isPointerDown = false;
+
+      const available = appState.tickets.filter(t => !t.drawn);
+      const activeStage = document.getElementById('active-kuji-stage');
+      const soldOutStage = document.getElementById('stage-sold-out');
+
+      document.getElementById('sound-toggle-btn').textContent = appState.soundEnabled ? '🔊' : '🔇';
+
+      if (available.length === 0) {
+        activeStage.classList.add('hidden');
+        soldOutStage.classList.remove('hidden');
+        activeTicketNumber = null;
+        return;
+      }
+
+      activeStage.classList.remove('hidden');
+      soldOutStage.classList.add('hidden');
+
+      let chosen = null;
+      if (ticketNumber !== null) {
+        chosen = available.find(t => t.number === ticketNumber);
+      }
+      if (!chosen) {
+        chosen = available[Math.floor(Math.random() * available.length)];
+      }
+
+      activeTicketNumber = chosen.number;
+      peelProgress = 0;
+      isTicketRevealed = false;
+      lastSoundStep = 0;
+
+      const prize = appState.prizes.find(p => p.id === chosen.prizeId) || {
+        rank: '賞', name: '景品', color: '#dc2626', isTop: false
+      };
+
+      const numStr = String(chosen.number).padStart(2, '0');
+      const serialStr = String(chosen.number).padStart(4, '0');
+      const storeId = (appState.storeId || 'BNK26').trim() || 'BNK26';
+
+      // 外側表記の更新
+      document.getElementById('cover-store-id').textContent = storeId;
+      document.getElementById('cover-subtitle').textContent = appState.eventTitle || '忘年会専用の';
+      document.getElementById('cover-ticket-num-badge').textContent = numStr;
+      document.getElementById('cover-barcode-digits').textContent = `202612${serialStr}`;
+
+      // 内側（左：半券シリアル、右：結果）の更新
+      document.getElementById('inner-serial-code').textContent = `${storeId}-${serialStr}`;
+
+      const rankPill = document.getElementById('reveal-rank-pill');
+      rankPill.style.backgroundColor = prize.color || '#dc2626';
+      document.getElementById('reveal-rank-text').textContent = prize.rank;
+      document.getElementById('reveal-prize-name').textContent = prize.name;
+
+      // ラストワン判定
+      const isLastOne = available.length === 1 && (appState.lastOnePrize || '').trim() !== '';
+      const lastOneBadge = document.getElementById('reveal-last-one-badge');
+      if (isLastOne) {
+        lastOneBadge.classList.remove('hidden');
+      } else {
+        lastOneBadge.classList.add('hidden');
+      }
+
+      // めくる前は横長1枚サイズにリセット
+      const ticketStage = document.getElementById('ticket-stage');
+      ticketStage.className = 'relative w-full max-w-[360px] sm:max-w-[540px] md:max-w-[640px] aspect-[1.58/1] select-none transition-all duration-300';
+
+      // 厳密な表示リセット：ひく前に答えが絶対に見えないようにする
+      const interior = document.getElementById('ticket-interior');
+      interior.style.zIndex = '10';
+      interior.style.visibility = 'hidden';
+      interior.style.opacity = '0';
+
+      const cover = document.getElementById('ticket-cover');
+      cover.style.transition = 'none';
+      cover.style.display = 'flex';
+      cover.style.visibility = 'visible';
+      cover.style.opacity = '1';
+      cover.style.zIndex = '30';
+      cover.style.transform = 'perspective(1100px) translateX(0px) rotateY(0deg)';
+
+      updatePeelVisuals(0);
+
+      document.getElementById('peel-hint-bar').classList.remove('hidden');
+      document.getElementById('step-peel-btn').classList.remove('hidden');
+      document.getElementById('next-ticket-btn').classList.add('hidden');
+    }
+
+    // 左から右へのめくり進行度（0〜100）に応じたビジュアル更新
+    function updatePeelVisuals(progress) {
+      const clamped = Math.max(0, Math.min(100, progress));
+      peelProgress = clamped;
+
+      const interior = document.getElementById('ticket-interior');
+      const cover = document.getElementById('ticket-cover');
+      const foldShadow = document.getElementById('peel-fold-shadow');
+
+      // peelProgress === 0 の間は内側を完全に隠す
+      if (clamped > 0) {
+        interior.style.visibility = 'visible';
+        interior.style.opacity = '1';
+      } else {
+        interior.style.visibility = 'hidden';
+        interior.style.opacity = '0';
+      }
+
+      document.getElementById('peel-percent-text').textContent = `${Math.round(clamped)}%`;
+
+      // 効果音ステップ判定（18%ごとにペリッ）
+      const step = Math.floor(clamped / 18);
+      if (step > lastSoundStep && clamped < 100) {
+        lastSoundStep = step;
+        playRipSound(0.85);
+      }
+
+      // 左から右へめくり開く3Dアニメーション
+      const stageEl = document.getElementById('ticket-stage');
+      const stageWidth = stageEl ? stageEl.offsetWidth : 540;
+      const translateX = (clamped / 100) * (stageWidth * 0.92);
+      const rotateY = Math.min(48, (clamped / 100) * 55);
+
+      cover.style.transform = `perspective(1100px) translateX(${translateX}px) rotateY(${rotateY}deg)`;
+
+      // 左端の紙折り返しハイライト幅
+      const foldWidth = clamped > 0 && clamped < 100 ? Math.min(44, clamped * 0.55) : 0;
+      foldShadow.style.width = `${foldWidth}px`;
+
+      // 65%以上で一気に最後までペリッと開封して確定
+      if (clamped >= 65 && !isTicketRevealed) {
+        completeTicketReveal();
+      }
+    }
+
+    // 自動アニメーションで滑らかに最後までめくる（タップ操作・ボタン用）
+    function triggerAutoPeel() {
+      if (isTicketRevealed || isAutoPeeling || activeTicketNumber === null) return;
+      initAudio();
+      isAutoPeeling = true;
+      playRipSound(1.2);
+
+      const startVal = peelProgress;
+      const targetVal = 72; // 65%を超えたところで completeTicketReveal() が発火
+      const duration = 260;
+      const startTime = performance.now();
+
+      function step(now) {
+        if (isTicketRevealed) {
+          isAutoPeeling = false;
+          return;
+        }
+        const elapsed = now - startTime;
+        const t = Math.min(1, elapsed / duration);
+        const eased = 1 - (1 - t) * (1 - t);
+        const current = startVal + (targetVal - startVal) * eased;
+        updatePeelVisuals(current);
+
+        if (t < 1 && !isTicketRevealed) {
+          autoPeelRafId = requestAnimationFrame(step);
+        } else {
+          isAutoPeeling = false;
+        }
+      }
+
+      autoPeelRafId = requestAnimationFrame(step);
+    }
+
+    // めくり完了・見開き展開＆結果確定処理
+    function completeTicketReveal() {
+      if (isTicketRevealed) return;
+      isTicketRevealed = true;
+      isAutoPeeling = false;
+      peelProgress = 100;
+
+      document.getElementById('peel-percent-text').textContent = '100%';
+
+      const interior = document.getElementById('ticket-interior');
+      interior.style.visibility = 'visible';
+      interior.style.opacity = '1';
+
+      // 見開き2面が見やすいようにステージをワイド比率へスムーズ拡張
+      const ticketStage = document.getElementById('ticket-stage');
+      ticketStage.className = 'relative w-full max-w-[380px] sm:max-w-[680px] md:max-w-[820px] aspect-[1.85/1] select-none transition-all duration-300';
+
+      const cover = document.getElementById('ticket-cover');
+      cover.style.transition = 'transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease';
+      cover.style.transform = 'perspective(1100px) translateX(110%) rotateY(65deg)';
+      cover.style.opacity = '0';
+
+      setTimeout(() => {
+        if (isTicketRevealed) {
+          cover.style.display = 'none';
+        }
+      }, 340);
+
+      // チケット確定＆在庫更新
+      const ticket = appState.tickets.find(t => t.number === activeTicketNumber);
+      if (ticket && !ticket.drawn) {
+        const remainingBefore = appState.tickets.filter(t => !t.drawn).length;
+        const isLastOne = remainingBefore === 1 && (appState.lastOnePrize || '').trim() !== '';
+        const prize = appState.prizes.find(p => p.id === ticket.prizeId) || {
+          rank: '賞', name: '景品', color: '#dc2626', isTop: false
+        };
+
+        const challengerInput = document.getElementById('challenger-name');
+        const challenger = challengerInput ? challengerInput.value.trim() : '';
+
+        ticket.drawn = true;
+        ticket.drawnBy = challenger;
+        ticket.drawnAt = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+        appState.history.push({
+          order: appState.history.length + 1,
+          ticketNumber: ticket.number,
+          challenger: challenger || '—',
+          rank: prize.rank,
+          prizeName: prize.name,
+          color: prize.color,
+          isLastOne: isLastOne,
+          lastOneName: isLastOne ? appState.lastOnePrize : '',
+          time: ticket.drawnAt
+        });
+
+        if (challengerInput) challengerInput.value = '';
+        saveState();
+
+        // 効果音 & 紙吹雪演出
+        playRipSound(1.4);
+        const isGrand = Boolean(prize.isTop || isLastOne);
+        setTimeout(() => {
+          playFanfareSound(isGrand);
+          launchConfetti(isGrand ? 160 : 75);
+        }, 120);
+      }
+
+      // 下部ボタン切り替え
+      document.getElementById('peel-hint-bar').classList.add('hidden');
+      document.getElementById('step-peel-btn').classList.add('hidden');
+      const nextBtn = document.getElementById('next-ticket-btn');
+      nextBtn.classList.remove('hidden');
+
+      const remainingAfter = appState.tickets.filter(t => !t.drawn).length;
+      if (remainingAfter === 0) {
+        nextBtn.innerHTML = '<span>🎊 結果一覧・終了画面へ</span>';
+      } else {
+        nextBtn.innerHTML = '<span>次の人のくじをセットする</span> <span>➔</span>';
+      }
+    }
+
+    // ==========================================
+    // 5. タッチ＆ポインターイベント（左→右スワイプ＆タップ完全対応）
+    // ==========================================
+    function setupTicketInteractions() {
+      const stage = document.getElementById('ticket-stage');
+
+      function handleDragStart(clientX, clientY) {
+        if (isTicketRevealed || isAutoPeeling || activeTicketNumber === null) return;
+        initAudio();
+        isPointerDown = true;
+        startX = clientX;
+        startY = clientY;
+        startProgress = peelProgress;
+        hasMovedSignificant = false;
+
+        const cover = document.getElementById('ticket-cover');
+        cover.style.transition = 'none';
+      }
+
+      function handleDragMove(clientX, clientY) {
+        if (!isPointerDown || isTicketRevealed || isAutoPeeling) return;
+        const deltaX = clientX - startX;
+        const deltaY = clientY - startY;
+
+        if (Math.abs(deltaX) > 6 || Math.abs(deltaY) > 6) {
+          hasMovedSignificant = true;
+        }
+
+        // 左から右への水平ドラッグ量（deltaX > 0）に応じてめくり進行
+        const stageWidth = stage.offsetWidth || 420;
+        const dragRatio = (deltaX / (stageWidth * 0.55)) * 100;
+        const nextProgress = Math.max(0, startProgress + dragRatio);
+        updatePeelVisuals(nextProgress);
+      }
+
+      function handleDragEnd() {
+        if (!isPointerDown) return;
+        isPointerDown = false;
+
+        if (isTicketRevealed || isAutoPeeling) return;
+
+        // ほとんど動かさずにタップした場合はそのまま自動ペリッと開封へ
+        if (!hasMovedSignificant) {
+          triggerAutoPeel();
+          return;
+        }
+
+        // 65%未満で指を離した場合は元の閉じ状態へ弾性戻り
+        if (peelProgress < 65) {
+          const cover = document.getElementById('ticket-cover');
+          cover.style.transition = 'transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)';
+          updatePeelVisuals(0);
+        }
+      }
+
+      // Touch Events（スマホ・WebView用 passive: false）
+      stage.addEventListener('touchstart', (e) => {
+        if (e.cancelable) e.preventDefault();
+        if (e.touches && e.touches.length > 0) {
+          handleDragStart(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: false });
+
+      stage.addEventListener('touchmove', (e) => {
+        if (e.cancelable) e.preventDefault();
+        if (e.touches && e.touches.length > 0) {
+          handleDragMove(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: false });
+
+      stage.addEventListener('touchend', (e) => {
+        if (e.cancelable) e.preventDefault();
+        handleDragEnd();
+      }, { passive: false });
+
+      stage.addEventListener('touchcancel', () => {
+        handleDragEnd();
+      });
+
+      // Mouse Events（PCブラウザ用）
+      stage.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        handleDragStart(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isPointerDown) return;
+        handleDragMove(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (!isPointerDown) return;
+        handleDragEnd();
+      });
+
+      // 下部のめくるボタン
+      document.getElementById('step-peel-btn').addEventListener('click', () => {
+        triggerAutoPeel();
+      });
+
+      // 「次の人のくじをセットする」ボタン
+      document.getElementById('next-ticket-btn').addEventListener('click', () => {
+        playPopSound();
+        mountTicketOnStage();
+      });
+    }
+
+    // ==========================================
+    // 6. 紙吹雪（Confetti）Canvasアニメーション
+    // ==========================================
+    const confettiCanvas = document.getElementById('confetti-canvas');
+    const confettiCtx = confettiCanvas.getContext('2d');
+    let confettiParticles = [];
+    let confettiAnimId = null;
+
+    function resizeConfettiCanvas() {
+      confettiCanvas.width = window.innerWidth;
+      confettiCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeConfettiCanvas);
+    resizeConfettiCanvas();
+
+    function launchConfetti(count = 80) {
+      const colors = ['#facc15', '#dc2626', '#0075c2', '#10b981', '#a855f7', '#f97316', '#ffffff'];
+      for (let i = 0; i < count; i++) {
+        confettiParticles.push({
+          x: confettiCanvas.width * (0.2 + Math.random() * 0.6),
+          y: confettiCanvas.height * 0.45,
+          vx: (Math.random() - 0.5) * 16,
+          vy: -8 - Math.random() * 12,
+          size: 7 + Math.random() * 7,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          rotation: Math.random() * 360,
+          vRot: (Math.random() - 0.5) * 14,
+          gravity: 0.35 + Math.random() * 0.15,
+          drag: 0.985,
+          life: 1.0
+        });
+      }
+      if (!confettiAnimId) {
+        animateConfetti();
+      }
+    }
+
+    function animateConfetti() {
+      confettiCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+      confettiParticles.forEach(p => {
+        p.vx *= p.drag;
+        p.vy += p.gravity;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rotation += p.vRot;
+        if (p.y > confettiCanvas.height * 0.85) {
+          p.life -= 0.03;
+        }
+
+        confettiCtx.save();
+        confettiCtx.translate(p.x, p.y);
+        confettiCtx.rotate((p.rotation * Math.PI) / 180);
+        confettiCtx.globalAlpha = Math.max(0, p.life);
+        confettiCtx.fillStyle = p.color;
+        confettiCtx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+        confettiCtx.restore();
+      });
+
+      confettiParticles = confettiParticles.filter(p => p.life > 0 && p.y < confettiCanvas.height + 40);
+
+      if (confettiParticles.length > 0) {
+        confettiAnimId = requestAnimationFrame(animateConfetti);
+      } else {
+        confettiAnimId = null;
+      }
+    }
+
+    // ==========================================
+    // 7. 運営・管理モーダル（在庫・履歴・設定）
+    // ==========================================
+    function openAdminDrawer(initialTab = 'box') {
+      playPopSound();
+      const modal = document.getElementById('admin-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      switchAdminTab(initialTab);
+      renderAdminData();
+    }
+
+    function closeAdminDrawer() {
+      playPopSound();
+      const modal = document.getElementById('admin-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function switchAdminTab(tabName) {
+      ['box', 'history', 'settings'].forEach(name => {
+        const view = document.getElementById(`admin-view-${name}`);
+        const btn = document.getElementById(`admin-tab-${name}`);
+        if (name === tabName) {
+          view.classList.remove('hidden');
+          btn.classList.add('bg-yellow-300', 'text-slate-900', 'shadow-[0_2px_0_#1e293b]');
+          btn.classList.remove('bg-slate-100', 'text-slate-600');
+        } else {
+          view.classList.add('hidden');
+          btn.classList.remove('bg-yellow-300', 'text-slate-900', 'shadow-[0_2px_0_#1e293b]');
+          btn.classList.add('bg-slate-100', 'text-slate-600');
+        }
+      });
+
+      if (tabName === 'settings') {
+        initSettingsEditor();
+      }
+    }
+
+    function renderAdminData() {
+      const total = appState.tickets.length;
+      const remaining = appState.tickets.filter(t => !t.drawn).length;
+
+      document.getElementById('admin-remaining-count').textContent = remaining;
+      document.getElementById('admin-total-count').textContent = total;
+      document.getElementById('history-badge').textContent = appState.history.length;
+
+      const lastOneText = (appState.lastOnePrize || '').trim();
+      const lastOneBadge = document.getElementById('admin-last-one-badge');
+      if (lastOneText) {
+        lastOneBadge.textContent = `👑 ラストワン: ${lastOneText}`;
+        lastOneBadge.classList.remove('hidden');
+      } else {
+        lastOneBadge.classList.add('hidden');
+      }
+
+      // 1. 景品別残り本数ボード
+      const boardList = document.getElementById('prize-board-list');
+      boardList.innerHTML = '';
+      appState.prizes.forEach(prize => {
+        const totalCnt = appState.tickets.filter(t => t.prizeId === prize.id).length;
+        const remCnt = appState.tickets.filter(t => t.prizeId === prize.id && !t.drawn).length;
+        const isZero = remCnt === 0;
+
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between gap-2 p-2.5 rounded-xl border-2 border-slate-900 ${isZero ? 'bg-slate-100 opacity-60' : 'bg-amber-50/60'}`;
+        row.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="shrink-0 px-2.5 py-1 rounded-lg text-white font-black text-xs border border-slate-900" style="background-color: ${escapeHtml(prize.color)}">
+              ${escapeHtml(prize.rank)}
+            </span>
+            <span class="font-bold text-xs sm:text-sm text-slate-900 truncate">${escapeHtml(prize.name)}</span>
+          </div>
+          <div class="shrink-0 font-black text-xs sm:text-sm ${isZero ? 'text-slate-400' : 'text-red-600'}">
+            ${isZero ? '終了' : `残 ${remCnt} / ${totalCnt}`}
+          </div>
+        `;
+        boardList.appendChild(row);
+      });
+
+      // 2. くじBOX番号グリッド
+      const boxGrid = document.getElementById('ticket-box-grid');
+      boxGrid.innerHTML = '';
+      appState.tickets.forEach(ticket => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const numStr = String(ticket.number).padStart(2, '0');
+        const isCurrent = ticket.number === activeTicketNumber && !ticket.drawn;
+
+        if (ticket.drawn) {
+          btn.disabled = true;
+          btn.className = 'py-2 rounded-xl bg-slate-200 text-slate-400 font-black text-xs border border-slate-300 line-through cursor-not-allowed';
+          btn.textContent = numStr;
+        } else {
+          btn.className = isCurrent
+            ? 'py-2 rounded-xl bg-yellow-300 text-slate-900 font-black text-xs border-2 border-slate-900 shadow-[0_2px_0_#1e293b]'
+            : 'py-2 rounded-xl bg-[#a47e52] hover:bg-[#8d6941] text-white font-black text-xs border-2 border-slate-900 shadow-[0_2px_0_#1e293b] active:translate-y-0.5 transition';
+          btn.textContent = numStr;
+          btn.addEventListener('click', () => {
+            mountTicketOnStage(ticket.number);
+            closeAdminDrawer();
+            showToast(`くじ No.${numStr} をステージにセットしました`, 'info');
+          });
+        }
+        boxGrid.appendChild(btn);
+      });
+
+      // 3. 当選履歴テーブル
+      const historyEmpty = document.getElementById('history-empty');
+      const historyWrapper = document.getElementById('history-table-wrapper');
+      const historyTbody = document.getElementById('history-tbody');
+
+      if (appState.history.length === 0) {
+        historyEmpty.classList.remove('hidden');
+        historyWrapper.classList.add('hidden');
+      } else {
+        historyEmpty.classList.add('hidden');
+        historyWrapper.classList.remove('hidden');
+        historyTbody.innerHTML = '';
+
+        [...appState.history].reverse().forEach(item => {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-amber-50/60';
+          const lastOneTag = item.isLastOne
+            ? `<div class="mt-1 inline-block bg-purple-700 text-yellow-300 text-[10px] font-black px-2 py-0.5 rounded-full">👑 ラストワン: ${escapeHtml(item.lastOneName)}</div>`
+            : '';
+
+          tr.innerHTML = `
+            <td class="py-2.5 px-2.5 text-slate-500">#${item.order}</td>
+            <td class="py-2.5 px-2.5 font-black">No.${String(item.ticketNumber).padStart(2, '0')}</td>
+            <td class="py-2.5 px-2.5">${escapeHtml(item.challenger)}</td>
+            <td class="py-2.5 px-2.5">
+              <span class="px-2 py-0.5 rounded-lg text-white font-black text-xs border border-slate-900" style="background-color: ${escapeHtml(item.color)}">
+                ${escapeHtml(item.rank)}
+              </span>
+            </td>
+            <td class="py-2.5 px-2.5">
+              <div>${escapeHtml(item.prizeName)}</div>
+              ${lastOneTag}
+            </td>
+            <td class="py-2.5 px-2.5 text-slate-500 text-xs">${escapeHtml(item.time)}</td>
+          `;
+          historyTbody.appendChild(tr);
+        });
+      }
+    }
+
+    // ==========================================
+    // 8. 景品・本数カスタマイズ設定エディタ
+    // ==========================================
+    function initSettingsEditor() {
+      document.getElementById('setting-event-title').value = appState.eventTitle || '';
+      document.getElementById('setting-store-id').value = appState.storeId || 'BNK26';
+      document.getElementById('setting-last-one').value = appState.lastOnePrize || '';
+      draftPrizes = JSON.parse(JSON.stringify(appState.prizes));
+      renderSettingsPrizeList();
+    }
+
+    function renderSettingsPrizeList() {
+      const container = document.getElementById('settings-prize-list');
+      container.innerHTML = '';
+
+      let totalTickets = 0;
+      draftPrizes.forEach((p, idx) => {
+        totalTickets += Math.max(0, parseInt(p.count, 10) || 0);
+
+        const row = document.createElement('div');
+        row.className = 'grid grid-cols-12 gap-2 items-center bg-slate-50 p-2.5 rounded-2xl border-2 border-slate-200';
+
+        const colorOptions = COLOR_PRESETS.map(c =>
+          `<option value="${c.hex}" ${p.color === c.hex ? 'selected' : ''}>${c.label}</option>`
+        ).join('');
+
+        row.innerHTML = `
+          <div class="col-span-3 sm:col-span-2">
+            <label class="block text-[10px] font-black text-slate-500 mb-0.5">等級</label>
+            <input type="text" data-field="rank" data-idx="${idx}" value="${escapeHtml(p.rank)}"
+              class="w-full px-2 py-1.5 rounded-xl border-2 border-slate-900 font-black text-xs bg-white select-text" />
+          </div>
+          <div class="col-span-9 sm:col-span-4">
+            <label class="block text-[10px] font-black text-slate-500 mb-0.5">景品名</label>
+            <input type="text" data-field="name" data-idx="${idx}" value="${escapeHtml(p.name)}"
+              class="w-full px-2.5 py-1.5 rounded-xl border-2 border-slate-900 font-bold text-xs bg-white select-text" />
+          </div>
+          <div class="col-span-4 sm:col-span-2">
+            <label class="block text-[10px] font-black text-slate-500 mb-0.5">本数</label>
+            <input type="number" min="0" max="500" data-field="count" data-idx="${idx}" value="${p.count}"
+              class="w-full px-2 py-1.5 rounded-xl border-2 border-slate-900 font-black text-xs bg-white text-center select-text" />
+          </div>
+          <div class="col-span-5 sm:col-span-2">
+            <label class="block text-[10px] font-black text-slate-500 mb-0.5">バッジ色</label>
+            <select data-field="color" data-idx="${idx}"
+              class="w-full px-1.5 py-1.5 rounded-xl border-2 border-slate-900 font-bold text-xs bg-white">
+              ${colorOptions}
+            </select>
+          </div>
+          <div class="col-span-3 sm:col-span-2 flex items-end justify-end gap-1.5 pt-3">
+            <label class="flex items-center gap-1 text-[10px] font-black text-amber-700 cursor-pointer" title="上位賞ファンファーレ演出">
+              <input type="checkbox" data-field="isTop" data-idx="${idx}" ${p.isTop ? 'checked' : ''} class="w-3.5 h-3.5" />
+              上位
+            </label>
+            <button type="button" data-remove-idx="${idx}" title="削除"
+              class="px-2 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 font-black text-xs border border-red-300">
+              🗑
+            </button>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+
+      document.getElementById('settings-total-tickets').textContent = totalTickets;
+
+      container.querySelectorAll('input, select').forEach(el => {
+        el.addEventListener('change', (e) => {
+          const idx = parseInt(e.target.dataset.idx, 10);
+          const field = e.target.dataset.field;
+          if (isNaN(idx) || !field) return;
+
+          if (field === 'count') {
+            draftPrizes[idx].count = Math.max(0, parseInt(e.target.value, 10) || 0);
+            renderSettingsPrizeList();
+          } else if (field === 'isTop') {
+            draftPrizes[idx].isTop = e.target.checked;
+          } else {
+            draftPrizes[idx][field] = e.target.value;
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-remove-idx]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const idx = parseInt(e.currentTarget.dataset.removeIdx, 10);
+          if (draftPrizes.length <= 1) {
+            showToast('最低1つの等級が必要です', 'error');
+            return;
+          }
+          draftPrizes.splice(idx, 1);
+          renderSettingsPrizeList();
+        });
+      });
+    }
+
+    // ==========================================
+    // 9. ユーティリティ
+    // ==========================================
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const bg = type === 'error' ? 'bg-red-600 text-white' : type === 'info' ? 'bg-slate-900 text-yellow-300' : 'bg-emerald-600 text-white';
+      toast.className = `${bg} border-2 border-slate-900 rounded-2xl px-4 py-3 font-black text-xs sm:text-sm shadow-xl animate-pop-scale pointer-events-auto`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
+      }, 2800);
+    }
+
+    function openConfirmDialog({ title, message, icon = '⚠️', onConfirm }) {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-icon').textContent = icon;
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      const okBtn = document.getElementById('confirm-ok-btn');
+      const cancelBtn = document.getElementById('confirm-cancel-btn');
+
+      const cleanup = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+
+      cancelBtn.onclick = cleanup;
+      okBtn.onclick = () => {
+        cleanup();
+        onConfirm();
+      };
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('当選履歴をクリップボードにコピーしました！');
+      } catch (e) {
+        showToast('コピーに失敗しました', 'error');
+      }
+      ta.remove();
+    }
+
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // ==========================================
+    // 10. 管理画面ボタン・初期化バインド
+    // ==========================================
+    function bindAdminControls() {
+      document.getElementById('sound-toggle-btn').addEventListener('click', () => {
+        appState.soundEnabled = !appState.soundEnabled;
+        saveState();
+        document.getElementById('sound-toggle-btn').textContent = appState.soundEnabled ? '🔊' : '🔇';
+        if (appState.soundEnabled) playPopSound();
+        showToast(appState.soundEnabled ? '効果音をONにしました' : '効果音をミュートにしました', 'info');
+      });
+
+      document.getElementById('open-admin-btn').addEventListener('click', () => openAdminDrawer('box'));
+      document.getElementById('close-admin-btn').addEventListener('click', closeAdminDrawer);
+      document.getElementById('sold-out-history-btn').addEventListener('click', () => openAdminDrawer('history'));
+
+      document.querySelectorAll('[data-admin-tab]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          switchAdminTab(e.currentTarget.dataset.adminTab);
+        });
+      });
+
+      document.getElementById('shuffle-set-btn').addEventListener('click', () => {
+        mountTicketOnStage();
+        closeAdminDrawer();
+        showToast('ランダムに新しいくじをセットしました！', 'info');
+      });
+
+      document.getElementById('copy-history-btn').addEventListener('click', () => {
+        if (appState.history.length === 0) {
+          showToast('コピーする履歴がありません', 'error');
+          return;
+        }
+        const lines = [`【${appState.eventTitle} 一番くじ 当選履歴】`];
+        appState.history.forEach(h => {
+          const lo = h.isLastOne ? ` (+ラストワン賞: ${h.lastOneName})` : '';
+          lines.push(`#${h.order} [No.${String(h.ticketNumber).padStart(2, '0')}] ${h.challenger} : ${h.rank}「${h.prizeName}」${lo} (${h.time})`);
+        });
+        copyTextFallback(lines.join('\n'));
+      });
+
+      document.getElementById('download-csv-btn').addEventListener('click', () => {
+        if (appState.history.length === 0) {
+          showToast('出力する履歴がありません', 'error');
+          return;
+        }
+        const bom = '\uFEFF';
+        const rows = [['順番', 'くじ番号', '挑戦者', '等級', '獲得景品', 'ラストワン賞', '時刻']];
+        appState.history.forEach(h => {
+          rows.push([
+            h.order,
+            `No.${String(h.ticketNumber).padStart(2, '0')}`,
+            `"${String(h.challenger).replace(/"/g, '""')}"`,
+            `"${String(h.rank).replace(/"/g, '""')}"`,
+            `"${String(h.prizeName).replace(/"/g, '""')}"`,
+            `"${String(h.lastOneName || '').replace(/"/g, '""')}"`,
+            h.time
+          ]);
+        });
+        const csv = bom + rows.map(r => r.join(',')).join('\n');
+        downloadFile('bonenkai_kuji_history.csv', csv, 'text/csv;charset=utf-8;');
+        showToast('CSVファイルをダウンロードしました！');
+      });
+
+      document.getElementById('add-prize-btn').addEventListener('click', () => {
+        const nextPreset = COLOR_PRESETS[draftPrizes.length % COLOR_PRESETS.length];
+        draftPrizes.push({
+          id: 'p_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+          rank: `${String.fromCharCode(65 + draftPrizes.length)}賞`,
+          name: '新しい景品',
+          count: 1,
+          color: nextPreset.hex,
+          isTop: false
+        });
+        renderSettingsPrizeList();
+      });
+
+      document.getElementById('save-settings-btn').addEventListener('click', () => {
+        const totalCnt = draftPrizes.reduce((acc, p) => acc + Math.max(0, parseInt(p.count, 10) || 0), 0);
+        if (totalCnt <= 0) {
+          showToast('くじの合計枚数は1枚以上にしてください', 'error');
+          return;
+        }
+
+        openConfirmDialog({
+          title: '設定を保存してくじを再生成',
+          message: `合計 ${totalCnt} 枚のくじを新しくシャッフル生成します。現在の進行状況と履歴はリセットされますがよろしいですか？`,
+          icon: '💾',
+          onConfirm: () => {
+            appState.eventTitle = document.getElementById('setting-event-title').value.trim() || '忘年会専用の';
+            appState.storeId = (document.getElementById('setting-store-id').value.trim() || 'BNK26').toUpperCase();
+            appState.lastOnePrize = document.getElementById('setting-last-one').value.trim();
+            appState.prizes = JSON.parse(JSON.stringify(draftPrizes));
+            rebuildTicketPool();
+            saveState();
+            mountTicketOnStage();
+            closeAdminDrawer();
+            showToast(`設定を保存し、${totalCnt}枚のくじを生成しました！`);
+          }
+        });
+      });
+
+      document.getElementById('reset-progress-btn').addEventListener('click', () => {
+        openConfirmDialog({
+          title: '在庫と履歴のリセット',
+          message: '現在の景品ラインナップのまま、すべてのくじを未抽選状態に戻してシャッフルし直しますか？',
+          icon: '🔄',
+          onConfirm: () => {
+            rebuildTicketPool();
+            saveState();
+            mountTicketOnStage();
+            renderAdminData();
+            showToast('くじBOXと当選履歴をリセットしました！');
+          }
+        });
+      });
+
+      document.getElementById('restore-default-btn').addEventListener('click', () => {
+        openConfirmDialog({
+          title: '初期サンプル設定に戻す',
+          message: '景品ラインナップと表記を初期サンプルに戻しますか？',
+          icon: '🏭',
+          onConfirm: () => {
+            const keepSound = appState.soundEnabled;
+            appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
+            appState.soundEnabled = keepSound;
+            rebuildTicketPool();
+            saveState();
+            initSettingsEditor();
+            mountTicketOnStage();
+            renderAdminData();
+            showToast('初期サンプル設定に戻しました');
+          }
+        });
+      });
+
+      document.getElementById('export-json-btn').addEventListener('click', () => {
+        const exportObj = {
+          eventTitle: document.getElementById('setting-event-title').value.trim() || appState.eventTitle,
+          storeId: (document.getElementById('setting-store-id').value.trim() || appState.storeId || 'BNK26').toUpperCase(),
+          lastOnePrize: document.getElementById('setting-last-one').value.trim(),
+          prizes: draftPrizes
+        };
+        downloadFile('ichiban_kuji_config.json', JSON.stringify(exportObj, null, 2), 'application/json');
+        showToast('設定JSONファイルを保存しました！');
+      });
+
+      document.getElementById('import-json-input').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (!parsed || !Array.isArray(parsed.prizes) || parsed.prizes.length === 0) {
+              throw new Error('Invalid format');
+            }
+            document.getElementById('setting-event-title').value = parsed.eventTitle || '';
+            document.getElementById('setting-store-id').value = parsed.storeId || 'BNK26';
+            document.getElementById('setting-last-one').value = parsed.lastOnePrize || '';
+            draftPrizes = parsed.prizes.map((p, i) => ({
+              id: p.id || `imp_${Date.now()}_${i}`,
+              rank: String(p.rank || `${i + 1}等`),
+              name: String(p.name || '景品'),
+              count: Math.max(0, parseInt(p.count, 10) || 0),
+              color: p.color || COLOR_PRESETS[i % COLOR_PRESETS.length].hex,
+              isTop: Boolean(p.isTop)
+            }));
+            renderSettingsPrizeList();
+            showToast('JSONを読み込みました。「設定を保存してくじを再生成」を押すと反映されます', 'info');
+          } catch (err) {
+            showToast('JSONファイルの形式が正しくありません', 'error');
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    // ==========================================
+    // 11. アプリ起動エントリーポイント
+    // ==========================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      setupTicketInteractions();
+      bindAdminControls();
+      mountTicketOnStage();
+    });
+  </script>
+</body>
+</html>
